@@ -1,0 +1,4 @@
+/examples/send/send
+/examples/check/check
+*.test
+*.out
