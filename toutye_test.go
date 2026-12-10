@@ -287,17 +287,17 @@ func TestFilesUploadRawBytes(t *testing.T) {
 	}
 }
 
-func page(ids ...string) func(*http.Request) (*http.Response, error) {
+func page(hasMore bool, ids ...string) func(*http.Request) (*http.Response, error) {
 	items := []string{}
 	for i, id := range ids {
 		items = append(items, fmt.Sprintf(`{"id":%q,"createdAt":"2026-12-09T10:00:%02d.000Z"}`, id, 50-i*10-len(id)))
 	}
-	return reply(200, `{"data":[`+strings.Join(items, ",")+`]}`)
+	return reply(200, fmt.Sprintf(`{"data":[%s],"hasMore":%v}`, strings.Join(items, ","), hasMore))
 }
 
 func TestAutoPaging(t *testing.T) {
-	// With a limit, a short page is the last one.
-	c, f, _ := newTest(t, page("a", "b"), page("c"), page())
+	// hasMore drives the walk; the cursor is the last item's createdAt and id.
+	c, f, _ := newTest(t, page(true, "a", "b"), page(false, "c"), page(false, "never"))
 	var ids []string
 	for m, err := range c.Messages.ListAutoPaging(context.Background(), &MessageListParams{Limit: Int(2), Status: String("delivered")}) {
 		if err != nil {
@@ -313,21 +313,21 @@ func TestAutoPaging(t *testing.T) {
 		t.Fatalf("cursor: %s / %s", f.reqs[0].URL.RawQuery, f.reqs[1].URL.RawQuery)
 	}
 
-	// Without a limit, the walk ends on an empty page.
-	c, f, _ = newTest(t, page("a", "b"), page("c"), page())
+	// A limit above the server's most: pages shorter than the limit continue while hasMore.
+	c, f, _ = newTest(t, page(true, "a", "b"), page(true, "c"), page(false, "dd"), page(false, "never"))
 	n := 0
-	for _, err := range c.Contacts.ListAutoPaging(context.Background(), &ContactListParams{Tag: String("vip")}) {
+	for _, err := range c.Contacts.ListAutoPaging(context.Background(), &ContactListParams{Limit: Int(1000), Tag: String("vip")}) {
 		if err != nil {
 			t.Fatal(err)
 		}
 		n++
 	}
-	if n != 3 || len(f.reqs) != 3 || f.reqs[2].URL.Query().Get("beforeId") != "c" || f.reqs[2].URL.Query().Get("tag") != "vip" {
-		t.Fatalf("no-limit walk: %d items %d requests", n, len(f.reqs))
+	if n != 4 || len(f.reqs) != 3 || f.reqs[2].URL.Query().Get("beforeId") != "c" || f.reqs[2].URL.Query().Get("tag") != "vip" {
+		t.Fatalf("walk past the server's most: %d items %d requests", n, len(f.reqs))
 	}
 
 	// Stopping early asks no more pages; an error ends the walk.
-	c, f, _ = newTest(t, page("a", "b"), page("c"))
+	c, f, _ = newTest(t, page(true, "a", "b"), page(false, "c"))
 	for range c.Contacts.ListAutoPaging(context.Background(), nil) {
 		break
 	}
@@ -347,7 +347,7 @@ func TestAutoPaging(t *testing.T) {
 	}
 
 	// Events page on `created`; a cursor that does not move stops.
-	ev := `{"data":[{"id":"evt_1","type":"message.sent","created":"2026-12-09T10:00:00.000Z","data":{}}]}`
+	ev := `{"data":[{"id":"evt_1","type":"message.sent","created":"2026-12-09T10:00:00.000Z","data":{}}],"hasMore":true}`
 	c, f, _ = newTest(t, reply(200, ev))
 	n = 0
 	for _, err := range c.Events.ListAutoPaging(context.Background(), nil) {

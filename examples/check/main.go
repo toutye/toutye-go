@@ -38,6 +38,12 @@ func main() {
 		fmt.Printf("number: %s %s %s\n", n.ID, n.Phone, n.Status)
 	}
 
+	first, err := client.Messages.List(ctx, &toutye.MessageListParams{Limit: toutye.Int(2)})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("first page: %d messages, hasMore %v\n", len(first.Data), first.HasMore)
+
 	// Pages of 2, so the walk crosses pages; stop after 5 messages.
 	count := 0
 	for m, err := range client.Messages.ListAutoPaging(ctx, &toutye.MessageListParams{Limit: toutye.Int(2)}) {

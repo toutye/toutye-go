@@ -155,14 +155,14 @@ func (s *MessagesService) ListAutoPaging(ctx context.Context, params *MessageLis
 	if params != nil {
 		p = *params
 	}
-	return autoPage(func(cur pageCursor) ([]Message, error) {
+	return autoPage(func(cur pageCursor) ([]Message, bool, error) {
 		p.Before, p.BeforeID = cur.before, cur.beforeID
 		l, err := s.List(ctx, &p, opts...)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		return l.Data, nil
-	}, pageCursor{p.Before, p.BeforeID}, p.Limit, func(m Message) (time.Time, string) { return m.CreatedAt, m.ID })
+		return l.Data, l.HasMore, nil
+	}, pageCursor{p.Before, p.BeforeID}, func(m Message) (time.Time, string) { return m.CreatedAt, m.ID })
 }
 
 // Get returns one message (messages.get).

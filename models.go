@@ -37,7 +37,8 @@ type MessageError struct {
 
 // MessageList is one page of messages, newest first.
 type MessageList struct {
-	Data []Message `json:"data"`
+	Data    []Message `json:"data"`
+	HasMore bool      `json:"hasMore"` // true when an older page follows
 }
 
 // BatchError is why one message of a batch was refused.
@@ -82,7 +83,8 @@ type Contact struct {
 
 // ContactList is one page of contacts, newest first.
 type ContactList struct {
-	Data []Contact `json:"data"`
+	Data    []Contact `json:"data"`
+	HasMore bool      `json:"hasMore"` // true when an older page follows
 }
 
 // ContactErase is the answer to contacts.delete: the erase is requested.
@@ -118,7 +120,8 @@ type Conversation struct {
 
 // ConversationList is one page of conversations, newest first.
 type ConversationList struct {
-	Data []Conversation `json:"data"`
+	Data    []Conversation `json:"data"`
+	HasMore bool           `json:"hasMore"` // true when an older page follows
 }
 
 // ConversationWithMessages is a conversation with its latest messages.
@@ -289,5 +292,6 @@ type Event struct {
 
 // EventList is one page of events, newest first.
 type EventList struct {
-	Data []Event `json:"data"`
+	Data    []Event `json:"data"`
+	HasMore bool    `json:"hasMore"` // true when an older page follows
 }

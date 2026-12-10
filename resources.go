@@ -81,14 +81,14 @@ func (s *ContactsService) ListAutoPaging(ctx context.Context, params *ContactLis
 	if params != nil {
 		p = *params
 	}
-	return autoPage(func(cur pageCursor) ([]Contact, error) {
+	return autoPage(func(cur pageCursor) ([]Contact, bool, error) {
 		p.Before, p.BeforeID = cur.before, cur.beforeID
 		l, err := s.List(ctx, &p, opts...)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		return l.Data, nil
-	}, pageCursor{p.Before, p.BeforeID}, p.Limit, func(c Contact) (time.Time, string) { return c.CreatedAt, c.ID })
+		return l.Data, l.HasMore, nil
+	}, pageCursor{p.Before, p.BeforeID}, func(c Contact) (time.Time, string) { return c.CreatedAt, c.ID })
 }
 
 // Get returns one contact (contacts.get).
@@ -168,14 +168,14 @@ func (s *ConversationsService) ListAutoPaging(ctx context.Context, params *Conve
 	if params != nil {
 		p = *params
 	}
-	return autoPage(func(cur pageCursor) ([]Conversation, error) {
+	return autoPage(func(cur pageCursor) ([]Conversation, bool, error) {
 		p.Before, p.BeforeID = cur.before, cur.beforeID
 		l, err := s.List(ctx, &p, opts...)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		return l.Data, nil
-	}, pageCursor{p.Before, p.BeforeID}, p.Limit, func(c Conversation) (time.Time, string) { return c.CreatedAt, c.ID })
+		return l.Data, l.HasMore, nil
+	}, pageCursor{p.Before, p.BeforeID}, func(c Conversation) (time.Time, string) { return c.CreatedAt, c.ID })
 }
 
 // Get returns a conversation with its latest messages (conversations.get). params may be nil.
@@ -474,12 +474,12 @@ func (s *EventsService) ListAutoPaging(ctx context.Context, params *EventListPar
 	if params != nil {
 		p = *params
 	}
-	return autoPage(func(cur pageCursor) ([]Event, error) {
+	return autoPage(func(cur pageCursor) ([]Event, bool, error) {
 		p.Before, p.BeforeID = cur.before, cur.beforeID
 		l, err := s.List(ctx, &p, opts...)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		return l.Data, nil
-	}, pageCursor{p.Before, p.BeforeID}, p.Limit, func(e Event) (time.Time, string) { return e.Created, e.ID })
+		return l.Data, l.HasMore, nil
+	}, pageCursor{p.Before, p.BeforeID}, func(e Event) (time.Time, string) { return e.Created, e.ID })
 }

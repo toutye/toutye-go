@@ -200,7 +200,7 @@ type MessageFailedData struct {
 type ConversationOpenedData struct {
 	ConversationID string  `json:"conversationId"`
 	ContactID      string  `json:"contactId"`
-	By             *string `json:"by,omitempty"`
+	By             *string `json:"by"`
 }
 
 // ConversationClosedData is a conversation closed.

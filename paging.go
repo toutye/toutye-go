@@ -11,14 +11,13 @@ type pageCursor struct {
 	beforeID *string
 }
 
-// autoPage yields every item of every page, newest first. The next page is asked with
-// before = the last item's time and beforeId = its id. It stops on an empty page, or on a
-// page shorter than the limit the caller set.
-func autoPage[T any](fetch func(pageCursor) ([]T, error), start pageCursor, limit *int, key func(T) (time.Time, string)) iter.Seq2[T, error] {
+// autoPage yields every item of every page, newest first. While a page says hasMore, the next
+// page is asked with before = the last item's time and beforeId = its id.
+func autoPage[T any](fetch func(pageCursor) ([]T, bool, error), start pageCursor, key func(T) (time.Time, string)) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
 		cur := start
 		for {
-			items, err := fetch(cur)
+			items, hasMore, err := fetch(cur)
 			if err != nil {
 				var zero T
 				yield(zero, err)
@@ -29,12 +28,12 @@ func autoPage[T any](fetch func(pageCursor) ([]T, error), start pageCursor, limi
 					return
 				}
 			}
-			if len(items) == 0 || (limit != nil && len(items) < *limit) {
+			if !hasMore || len(items) == 0 {
 				return
 			}
 			at, id := key(items[len(items)-1])
 			if cur.before != nil && cur.beforeID != nil && at.Equal(*cur.before) && id == *cur.beforeID {
-				return // the cursor did not move
+				return // the cursor did not move: never loop
 			}
 			cur = pageCursor{before: &at, beforeID: &id}
 		}

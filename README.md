@@ -56,7 +56,7 @@ msg, err := client.Messages.Send(ctx, &toutye.MessageSendParams{
 
 ## Iterate a list
 
-Lists are newest first. `List` returns one page (`Limit`, `Before`, `BeforeID`); `ListAutoPaging` walks every page:
+Lists are newest first. `List` returns one page (`Limit`, `Before`, `BeforeID`) with `HasMore`; `ListAutoPaging` walks every page while `HasMore` is true:
 
 ```go
 for m, err := range client.Messages.ListAutoPaging(ctx, &toutye.MessageListParams{Direction: toutye.String("in")}) {
