@@ -31,10 +31,8 @@ import (
 const Version = "1.0.0"
 
 const (
-	// DefaultBaseURL is the production API address.
+	// DefaultBaseURL is the API address.
 	DefaultBaseURL = "https://api.toutye.com"
-	// StagingBaseURL is the staging API address.
-	StagingBaseURL = "https://api.staging.toutye.com"
 	// DefaultTimeout is the time one attempt may take.
 	DefaultTimeout = 30 * time.Second
 	// DefaultMaxRetries is how many times a failed request is tried again.

@@ -59,7 +59,7 @@ func netFail() func(*http.Request) (*http.Response, error) {
 func newTest(t *testing.T, answers ...func(*http.Request) (*http.Response, error)) (*Client, *fake, *[]time.Duration) {
 	t.Helper()
 	f := &fake{answers: answers}
-	c, err := NewClient("tk_test_abc", WithBaseURL("https://api.example.test/"), WithHTTPClient(&http.Client{Transport: f}))
+	c, err := NewClient("tt_test_abc", WithBaseURL("https://api.example.test/"), WithHTTPClient(&http.Client{Transport: f}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,9 +75,9 @@ func TestNewClientKey(t *testing.T) {
 	if _, err := NewClient(""); err == nil {
 		t.Fatal("want an error without a key")
 	}
-	t.Setenv("TOUTYE_API_KEY", "tk_env")
+	t.Setenv("TOUTYE_API_KEY", "tt_env")
 	c, err := NewClient("")
-	if err != nil || c.apiKey != "tk_env" || c.baseURL != DefaultBaseURL || c.timeout != 30*time.Second || c.maxRetries != 2 {
+	if err != nil || c.apiKey != "tt_env" || c.baseURL != DefaultBaseURL || c.timeout != 30*time.Second || c.maxRetries != 2 {
 		t.Fatalf("defaults wrong: %+v %v", c, err)
 	}
 }
@@ -98,7 +98,7 @@ func TestSendBuildsRequest(t *testing.T) {
 	if r.Method != "POST" || r.URL.String() != "https://api.example.test/v1/messages" {
 		t.Fatalf("url %s %s", r.Method, r.URL)
 	}
-	for k, v := range map[string]string{"Authorization": "Bearer tk_test_abc", "User-Agent": "toutye-go/1.0.0", "Content-Type": "application/json", "Accept": "application/json"} {
+	for k, v := range map[string]string{"Authorization": "Bearer tt_test_abc", "User-Agent": "toutye-go/1.0.0", "Content-Type": "application/json", "Accept": "application/json"} {
 		if r.Header.Get(k) != v {
 			t.Errorf("%s = %q", k, r.Header.Get(k))
 		}

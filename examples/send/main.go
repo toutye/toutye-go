@@ -2,7 +2,7 @@
 //
 //	TOUTYE_API_KEY=... TOUTYE_TO=+2250700000000 go run ./examples/send
 //
-// TOUTYE_BASE_URL picks the API (https://api.staging.toutye.com for staging); TOUTYE_TEXT the words.
+// TOUTYE_BASE_URL picks the API (default https://api.toutye.com); TOUTYE_TEXT the words.
 package main
 
 import (

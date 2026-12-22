@@ -17,7 +17,7 @@ import "github.com/toutye/toutye-go" // package toutye
 ## Send a text
 
 ```go
-client, err := toutye.NewClient("tk_live_...") // or "" to read TOUTYE_API_KEY
+client, err := toutye.NewClient("tt_live_...") // or "" to read TOUTYE_API_KEY
 if err != nil {
 	log.Fatal(err)
 }
@@ -94,6 +94,8 @@ http.HandleFunc("/toutye/webhook", func(w http.ResponseWriter, r *http.Request) 
 })
 ```
 
+When you add the address or press Verify, Toutye posts `endpoint.verification`: answer 200 with its `challenge`, as above, or the address stays unverified and gets no events.
+
 `VerifyWebhook` checks `Toutye-Signature` (HMAC-SHA256 of `<timestamp>.<body>`, one or two `v1=` values while a secret changes) in constant time, and refuses a `Toutye-Timestamp` more than 5 minutes from your clock (`&toutye.VerifyOptions{Tolerance: ...}` changes it). A failure is a `*toutye.SignatureError`. Event types this version does not know come back as `*toutye.UnknownEvent`. The same event keeps its `EventID()` when retried: skip ids you have seen.
 
 ## Errors
@@ -126,8 +128,7 @@ if toutye.IsNotFound(err) { /* ... */ }
 ## Options
 
 ```go
-client, err := toutye.NewClient("tk_test_...",
-	toutye.WithBaseURL(toutye.StagingBaseURL), // https://api.staging.toutye.com; default https://api.toutye.com
+client, err := toutye.NewClient("tt_test_...",
 	toutye.WithTimeout(10*time.Second),        // per attempt; default 30 s
 	toutye.WithMaxRetries(3),                  // default 2
 	toutye.WithHTTPClient(myHTTPClient),       // default http.DefaultClient
@@ -144,7 +145,7 @@ Money is in micros (`int64`): 1,000,000 micros = 1 unit of your wallet currency.
 - `examples/check`: reads the account, numbers, recent messages and a price, and shows an error.
 
 ```sh
-TOUTYE_API_KEY=... TOUTYE_BASE_URL=https://api.staging.toutye.com TOUTYE_TO=+2250700000000 go run ./examples/send
+TOUTYE_API_KEY=... TOUTYE_TO=+2250700000000 go run ./examples/send
 ```
 
 ## Licence
