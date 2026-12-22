@@ -2,9 +2,12 @@ package toutye
 
 import (
 	"context"
+	"encoding/json"
 	"iter"
 	"net/http"
 	"net/url"
+	"path"
+	"strings"
 	"time"
 )
 
@@ -20,13 +23,33 @@ type ContactCreateParams struct {
 	Tags     []string          `json:"tags,omitempty"`
 }
 
-// ContactUpdateParams changes a contact. Only the fields set are changed.
+// ContactUpdateParams changes a contact. Only what is set is changed; in Fields, only the names given.
 type ContactUpdateParams struct {
-	Name     *string           `json:"name,omitempty"`
-	Email    *string           `json:"email,omitempty"`
-	Language *string           `json:"language,omitempty"`
-	Fields   map[string]string `json:"fields,omitempty"`
-	Tags     []string          `json:"tags,omitempty"`
+	Name         *string           `json:"name,omitempty"`
+	Email        *string           `json:"email,omitempty"`
+	Language     *string           `json:"language,omitempty"`
+	Fields       map[string]string `json:"fields,omitempty"`
+	Tags         []string          `json:"tags,omitempty"`
+	RemoveFields []string          `json:"-"` // names of your own fields to remove
+}
+
+// MarshalJSON writes the fields to remove as null, as the API takes them.
+func (p ContactUpdateParams) MarshalJSON() ([]byte, error) {
+	type plain ContactUpdateParams
+	if len(p.RemoveFields) == 0 {
+		return json.Marshal(plain(p))
+	}
+	fields := map[string]*string{}
+	for k, v := range p.Fields {
+		fields[k] = &v
+	}
+	for _, k := range p.RemoveFields {
+		fields[k] = nil
+	}
+	return json.Marshal(struct {
+		plain
+		Fields map[string]*string `json:"fields"`
+	}{plain(p), fields})
 }
 
 // ContactListParams filters contacts.list.
@@ -37,6 +60,7 @@ type ContactListParams struct {
 	Search   *string
 	Tag      *string
 	Phone    *string
+	Erased   *bool // true: only the people whose data was erased
 }
 
 func (p *ContactListParams) values() url.Values {
@@ -48,6 +72,7 @@ func (p *ContactListParams) values() url.Values {
 		q.str("search", p.Search)
 		q.str("tag", p.Tag)
 		q.str("phone", p.Phone)
+		q.boolean("erased", p.Erased)
 	}
 	return url.Values(q)
 }
@@ -64,9 +89,8 @@ type ContactsService struct{ c *Client }
 
 // Create adds a contact (contacts.create).
 func (s *ContactsService) Create(ctx context.Context, params *ContactCreateParams, opts ...RequestOption) (*Contact, error) {
-	rc := applyOptions(opts)
 	out := new(Contact)
-	return out, s.c.do(ctx, request{method: http.MethodPost, path: "/v1/contacts", body: params, idemKey: rc.idempotencyKey}, out)
+	return out, s.c.do(ctx, request{method: http.MethodPost, path: "/v1/contacts", body: params}, out)
 }
 
 // List returns one page of contacts, newest first (contacts.list).
@@ -103,7 +127,8 @@ func (s *ContactsService) Update(ctx context.Context, id string, params *Contact
 	return out, s.c.do(ctx, request{method: http.MethodPatch, path: "/v1/contacts/" + pathID(id), body: params}, out)
 }
 
-// Delete asks for the contact to be erased (contacts.delete).
+// Delete asks for the person's data to be erased (contacts.delete). It is done within minutes: the
+// event contact.erased says when.
 func (s *ContactsService) Delete(ctx context.Context, id string, opts ...RequestOption) (*ContactErase, error) {
 	out := new(ContactErase)
 	return out, s.c.do(ctx, request{method: http.MethodDelete, path: "/v1/contacts/" + pathID(id)}, out)
@@ -111,9 +136,8 @@ func (s *ContactsService) Delete(ctx context.Context, id string, opts ...Request
 
 // SetConsent records consent or an opt-out (contacts.setConsent).
 func (s *ContactsService) SetConsent(ctx context.Context, id string, params *ContactConsentParams, opts ...RequestOption) (*Contact, error) {
-	rc := applyOptions(opts)
 	out := new(Contact)
-	return out, s.c.do(ctx, request{method: http.MethodPost, path: "/v1/contacts/" + pathID(id) + "/consent", body: params, idemKey: rc.idempotencyKey}, out)
+	return out, s.c.do(ctx, request{method: http.MethodPost, path: "/v1/contacts/" + pathID(id) + "/consent", body: params}, out)
 }
 
 // ---------------------------------------------------------------- conversations
@@ -190,19 +214,17 @@ func (s *ConversationsService) Get(ctx context.Context, id string, params *Conve
 
 // Close closes a conversation (conversations.close).
 func (s *ConversationsService) Close(ctx context.Context, id string, opts ...RequestOption) (*Conversation, error) {
-	rc := applyOptions(opts)
 	out := new(Conversation)
-	return out, s.c.do(ctx, request{method: http.MethodPost, path: "/v1/conversations/" + pathID(id) + "/close", idemKey: rc.idempotencyKey}, out)
+	return out, s.c.do(ctx, request{method: http.MethodPost, path: "/v1/conversations/" + pathID(id) + "/close"}, out)
 }
 
 // Handover hands a conversation to your team (conversations.handover). params may be nil.
 func (s *ConversationsService) Handover(ctx context.Context, id string, params *ConversationHandoverParams, opts ...RequestOption) (*Conversation, error) {
-	rc := applyOptions(opts)
 	if params == nil {
 		params = &ConversationHandoverParams{}
 	}
 	out := new(Conversation)
-	return out, s.c.do(ctx, request{method: http.MethodPost, path: "/v1/conversations/" + pathID(id) + "/handover", body: params, idemKey: rc.idempotencyKey}, out)
+	return out, s.c.do(ctx, request{method: http.MethodPost, path: "/v1/conversations/" + pathID(id) + "/handover", body: params}, out)
 }
 
 // ---------------------------------------------------------------- templates
@@ -218,9 +240,25 @@ type TemplateCreateParams struct {
 
 // TemplateListParams filters templates.list.
 type TemplateListParams struct {
+	Limit    *int
+	Before   *time.Time // the createdAt of the last item you have
+	BeforeID *string    // with Before: the id of that item
 	Status   *string
 	Language *string
 	Name     *string
+}
+
+func (p *TemplateListParams) values() url.Values {
+	q := query{}
+	if p != nil {
+		q.integer("limit", p.Limit)
+		q.time("before", p.Before)
+		q.str("beforeId", p.BeforeID)
+		q.str("status", p.Status)
+		q.str("language", p.Language)
+		q.str("name", p.Name)
+	}
+	return url.Values(q)
 }
 
 // TemplatesService manages templates.
@@ -228,21 +266,30 @@ type TemplatesService struct{ c *Client }
 
 // Create adds a template (templates.create).
 func (s *TemplatesService) Create(ctx context.Context, params *TemplateCreateParams, opts ...RequestOption) (*Template, error) {
-	rc := applyOptions(opts)
 	out := new(Template)
-	return out, s.c.do(ctx, request{method: http.MethodPost, path: "/v1/templates", body: params, idemKey: rc.idempotencyKey}, out)
+	return out, s.c.do(ctx, request{method: http.MethodPost, path: "/v1/templates", body: params}, out)
 }
 
-// List returns the account's templates (templates.list). params may be nil.
+// List returns one page of templates, newest first (templates.list). params may be nil.
 func (s *TemplatesService) List(ctx context.Context, params *TemplateListParams, opts ...RequestOption) (*TemplateList, error) {
-	q := query{}
-	if params != nil {
-		q.str("status", params.Status)
-		q.str("language", params.Language)
-		q.str("name", params.Name)
-	}
 	out := new(TemplateList)
-	return out, s.c.do(ctx, request{method: http.MethodGet, path: "/v1/templates", query: url.Values(q)}, out)
+	return out, s.c.do(ctx, request{method: http.MethodGet, path: "/v1/templates", query: params.values()}, out)
+}
+
+// ListAutoPaging walks every page of templates.list.
+func (s *TemplatesService) ListAutoPaging(ctx context.Context, params *TemplateListParams, opts ...RequestOption) iter.Seq2[Template, error] {
+	p := TemplateListParams{}
+	if params != nil {
+		p = *params
+	}
+	return autoPage(func(cur pageCursor) ([]Template, bool, error) {
+		p.Before, p.BeforeID = cur.before, cur.beforeID
+		l, err := s.List(ctx, &p, opts...)
+		if err != nil {
+			return nil, false, err
+		}
+		return l.Data, l.HasMore, nil
+	}, pageCursor{p.Before, p.BeforeID}, func(t Template) (time.Time, string) { return t.CreatedAt, t.ID })
 }
 
 // Get returns one template (templates.get).
@@ -278,7 +325,21 @@ type CampaignCreateParams struct {
 
 // CampaignListParams filters campaigns.list.
 type CampaignListParams struct {
-	Status *string
+	Limit    *int
+	Before   *time.Time // the createdAt of the last item you have
+	BeforeID *string    // with Before: the id of that item
+	Status   *string
+}
+
+func (p *CampaignListParams) values() url.Values {
+	q := query{}
+	if p != nil {
+		q.integer("limit", p.Limit)
+		q.time("before", p.Before)
+		q.str("beforeId", p.BeforeID)
+		q.str("status", p.Status)
+	}
+	return url.Values(q)
 }
 
 // CampaignsService manages campaigns.
@@ -286,21 +347,32 @@ type CampaignsService struct{ c *Client }
 
 // Create adds a campaign (campaigns.create).
 func (s *CampaignsService) Create(ctx context.Context, params *CampaignCreateParams, opts ...RequestOption) (*Campaign, error) {
-	rc := applyOptions(opts)
 	body := *params
 	body.ScheduledAt = utc(body.ScheduledAt)
 	out := new(Campaign)
-	return out, s.c.do(ctx, request{method: http.MethodPost, path: "/v1/campaigns", body: &body, idemKey: rc.idempotencyKey}, out)
+	return out, s.c.do(ctx, request{method: http.MethodPost, path: "/v1/campaigns", body: &body}, out)
 }
 
-// List returns the account's campaigns (campaigns.list). params may be nil.
+// List returns one page of campaigns, newest first (campaigns.list). params may be nil.
 func (s *CampaignsService) List(ctx context.Context, params *CampaignListParams, opts ...RequestOption) (*CampaignList, error) {
-	q := query{}
-	if params != nil {
-		q.str("status", params.Status)
-	}
 	out := new(CampaignList)
-	return out, s.c.do(ctx, request{method: http.MethodGet, path: "/v1/campaigns", query: url.Values(q)}, out)
+	return out, s.c.do(ctx, request{method: http.MethodGet, path: "/v1/campaigns", query: params.values()}, out)
+}
+
+// ListAutoPaging walks every page of campaigns.list.
+func (s *CampaignsService) ListAutoPaging(ctx context.Context, params *CampaignListParams, opts ...RequestOption) iter.Seq2[Campaign, error] {
+	p := CampaignListParams{}
+	if params != nil {
+		p = *params
+	}
+	return autoPage(func(cur pageCursor) ([]Campaign, bool, error) {
+		p.Before, p.BeforeID = cur.before, cur.beforeID
+		l, err := s.List(ctx, &p, opts...)
+		if err != nil {
+			return nil, false, err
+		}
+		return l.Data, l.HasMore, nil
+	}, pageCursor{p.Before, p.BeforeID}, func(c Campaign) (time.Time, string) { return c.CreatedAt, c.ID })
 }
 
 // Get returns one campaign (campaigns.get).
@@ -311,16 +383,20 @@ func (s *CampaignsService) Get(ctx context.Context, id string, opts ...RequestOp
 
 // Launch starts a campaign (campaigns.launch).
 func (s *CampaignsService) Launch(ctx context.Context, id string, opts ...RequestOption) (*Campaign, error) {
-	rc := applyOptions(opts)
 	out := new(Campaign)
-	return out, s.c.do(ctx, request{method: http.MethodPost, path: "/v1/campaigns/" + pathID(id) + "/launch", idemKey: rc.idempotencyKey}, out)
+	return out, s.c.do(ctx, request{method: http.MethodPost, path: "/v1/campaigns/" + pathID(id) + "/launch"}, out)
 }
 
 // Pause pauses a campaign (campaigns.pause).
 func (s *CampaignsService) Pause(ctx context.Context, id string, opts ...RequestOption) (*Campaign, error) {
-	rc := applyOptions(opts)
 	out := new(Campaign)
-	return out, s.c.do(ctx, request{method: http.MethodPost, path: "/v1/campaigns/" + pathID(id) + "/pause", idemKey: rc.idempotencyKey}, out)
+	return out, s.c.do(ctx, request{method: http.MethodPost, path: "/v1/campaigns/" + pathID(id) + "/pause"}, out)
+}
+
+// Cancel stops a scheduled, running or paused campaign for good (campaigns.cancel).
+func (s *CampaignsService) Cancel(ctx context.Context, id string, opts ...RequestOption) (*Campaign, error) {
+	out := new(Campaign)
+	return out, s.c.do(ctx, request{method: http.MethodPost, path: "/v1/campaigns/" + pathID(id) + "/cancel"}, out)
 }
 
 // ---------------------------------------------------------------- files
@@ -329,7 +405,21 @@ func (s *CampaignsService) Pause(ctx context.Context, id string, opts ...Request
 type FileUploadParams struct {
 	Name        string
 	Content     []byte
-	ContentType string // like image/jpeg; default application/octet-stream
+	ContentType string // like image/jpeg; default: a guess from Name
+}
+
+var fileTypes = map[string]string{
+	"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp", "gif": "image/gif",
+	"mp4": "video/mp4", "3gp": "video/3gpp", "mp3": "audio/mpeg", "ogg": "audio/ogg", "opus": "audio/ogg",
+	"aac": "audio/aac", "amr": "audio/amr", "m4a": "audio/mp4", "pdf": "application/pdf",
+}
+
+// guessType is a file's type from its name, else application/octet-stream.
+func guessType(name string) string {
+	if t := fileTypes[strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))]; t != "" {
+		return t
+	}
+	return "application/octet-stream"
 }
 
 // FilesService uploads files.
@@ -337,13 +427,16 @@ type FilesService struct{ c *Client }
 
 // Upload sends the file's bytes as the request body (files.upload).
 func (s *FilesService) Upload(ctx context.Context, params *FileUploadParams, opts ...RequestOption) (*File, error) {
-	rc := applyOptions(opts)
 	content := params.Content
 	if content == nil {
 		content = []byte{}
 	}
+	contentType := params.ContentType
+	if contentType == "" {
+		contentType = guessType(params.Name)
+	}
 	out := new(File)
-	return out, s.c.do(ctx, request{method: http.MethodPost, path: "/v1/files", query: url.Values{"name": {params.Name}}, raw: content, contentType: params.ContentType, idemKey: rc.idempotencyKey}, out)
+	return out, s.c.do(ctx, request{method: http.MethodPost, path: "/v1/files", query: url.Values{"name": {params.Name}}, raw: content, contentType: contentType}, out)
 }
 
 // ---------------------------------------------------------------- account, numbers, wallet, pricing
@@ -370,6 +463,17 @@ type NumbersService struct{ c *Client }
 func (s *NumbersService) List(ctx context.Context, opts ...RequestOption) (*NumberList, error) {
 	out := new(NumberList)
 	return out, s.c.do(ctx, request{method: http.MethodGet, path: "/v1/numbers"}, out)
+}
+
+// ListAutoPaging walks every number. This list is not paged: one call.
+func (s *NumbersService) ListAutoPaging(ctx context.Context, opts ...RequestOption) iter.Seq2[Number, error] {
+	return autoPage(func(pageCursor) ([]Number, bool, error) {
+		l, err := s.List(ctx, opts...)
+		if err != nil {
+			return nil, false, err
+		}
+		return l.Data, false, nil
+	}, pageCursor{}, nil)
 }
 
 // WalletService reads the wallet.
@@ -416,9 +520,8 @@ type WebhookEndpointsService struct{ c *Client }
 
 // Create adds an endpoint; the answer carries its signing secret, once (webhookEndpoints.create).
 func (s *WebhookEndpointsService) Create(ctx context.Context, params *WebhookEndpointCreateParams, opts ...RequestOption) (*WebhookEndpointCreated, error) {
-	rc := applyOptions(opts)
 	out := new(WebhookEndpointCreated)
-	return out, s.c.do(ctx, request{method: http.MethodPost, path: "/v1/webhook-endpoints", body: params, idemKey: rc.idempotencyKey}, out)
+	return out, s.c.do(ctx, request{method: http.MethodPost, path: "/v1/webhook-endpoints", body: params}, out)
 }
 
 // List returns the account's endpoints (webhookEndpoints.list).
@@ -427,14 +530,25 @@ func (s *WebhookEndpointsService) List(ctx context.Context, opts ...RequestOptio
 	return out, s.c.do(ctx, request{method: http.MethodGet, path: "/v1/webhook-endpoints"}, out)
 }
 
-// Verify sends the endpoint a verification challenge again (webhookEndpoints.verify).
-func (s *WebhookEndpointsService) Verify(ctx context.Context, id string, opts ...RequestOption) (*WebhookEndpoint, error) {
-	rc := applyOptions(opts)
-	out := new(WebhookEndpoint)
-	return out, s.c.do(ctx, request{method: http.MethodPost, path: "/v1/webhook-endpoints/" + pathID(id) + "/verify", idemKey: rc.idempotencyKey}, out)
+// ListAutoPaging walks every endpoint. This list is not paged: one call.
+func (s *WebhookEndpointsService) ListAutoPaging(ctx context.Context, opts ...RequestOption) iter.Seq2[WebhookEndpoint, error] {
+	return autoPage(func(pageCursor) ([]WebhookEndpoint, bool, error) {
+		l, err := s.List(ctx, opts...)
+		if err != nil {
+			return nil, false, err
+		}
+		return l.Data, false, nil
+	}, pageCursor{}, nil)
 }
 
-// Delete removes an endpoint (webhookEndpoints.delete).
+// Verify sends the endpoint a verification challenge again (webhookEndpoints.verify).
+func (s *WebhookEndpointsService) Verify(ctx context.Context, id string, opts ...RequestOption) (*WebhookEndpoint, error) {
+	out := new(WebhookEndpoint)
+	return out, s.c.do(ctx, request{method: http.MethodPost, path: "/v1/webhook-endpoints/" + pathID(id) + "/verify"}, out)
+}
+
+// Delete removes an endpoint (webhookEndpoints.delete). The answer's EventsNotSent counts the waiting
+// events it will not get.
 func (s *WebhookEndpointsService) Delete(ctx context.Context, id string, opts ...RequestOption) (*Deleted, error) {
 	out := new(Deleted)
 	return out, s.c.do(ctx, request{method: http.MethodDelete, path: "/v1/webhook-endpoints/" + pathID(id)}, out)
@@ -443,7 +557,7 @@ func (s *WebhookEndpointsService) Delete(ctx context.Context, id string, opts ..
 // EventListParams filters events.list.
 type EventListParams struct {
 	Limit    *int
-	Before   *time.Time // the createdAt of the last item you have
+	Before   *time.Time // the Created of the last item you have
 	BeforeID *string    // with Before: the id of that item
 	Type     *string
 }

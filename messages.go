@@ -45,26 +45,42 @@ type TemplateContent struct {
 	Components []map[string]any `json:"components,omitempty"`
 }
 
+// MarketingConsent states that a person agreed to marketing. Not with a test key.
+type MarketingConsent struct {
+	Note string     `json:"note"`         // how they agreed: where, and to what
+	At   *time.Time `json:"at,omitempty"` // when they agreed; default now
+}
+
 // MessageSendParams is one message to send. Type is required, with the matching content field.
 type MessageSendParams struct {
-	From           *string          `json:"from,omitempty"`
-	To             *string          `json:"to,omitempty"`
-	ConversationID *string          `json:"conversationId,omitempty"`
-	Type           string           `json:"type"`
-	Text           *TextContent     `json:"text,omitempty"`
-	Image          *MediaContent    `json:"image,omitempty"`
-	Video          *MediaContent    `json:"video,omitempty"`
-	Audio          *MediaContent    `json:"audio,omitempty"`
-	Document       *MediaContent    `json:"document,omitempty"`
-	Sticker        *MediaContent    `json:"sticker,omitempty"`
-	Location       *LocationContent `json:"location,omitempty"`
-	Contacts       []map[string]any `json:"contacts,omitempty"`
-	Interactive    map[string]any   `json:"interactive,omitempty"`
-	Reaction       *ReactionContent `json:"reaction,omitempty"`
-	Template       *TemplateContent `json:"template,omitempty"`
-	ScheduledAt    *time.Time       `json:"scheduledAt,omitempty"`
-	ClientRef      *string          `json:"clientRef,omitempty"`
-	IdempotencyKey *string          `json:"idempotencyKey,omitempty"`
+	From           *string           `json:"from,omitempty"`
+	To             *string           `json:"to,omitempty"`
+	ConversationID *string           `json:"conversationId,omitempty"`
+	Type           string            `json:"type"`
+	Text           *TextContent      `json:"text,omitempty"`
+	Image          *MediaContent     `json:"image,omitempty"`
+	Video          *MediaContent     `json:"video,omitempty"`
+	Audio          *MediaContent     `json:"audio,omitempty"`
+	Document       *MediaContent     `json:"document,omitempty"`
+	Sticker        *MediaContent     `json:"sticker,omitempty"`
+	Location       *LocationContent  `json:"location,omitempty"`
+	Contacts       []map[string]any  `json:"contacts,omitempty"`
+	Interactive    map[string]any    `json:"interactive,omitempty"`
+	Reaction       *ReactionContent  `json:"reaction,omitempty"`
+	Template       *TemplateContent  `json:"template,omitempty"`
+	ScheduledAt    *time.Time        `json:"scheduledAt,omitempty"`
+	Consent        *MarketingConsent `json:"consent,omitempty"`
+	ClientRef      *string           `json:"clientRef,omitempty"`
+	IdempotencyKey *string           `json:"idempotencyKey,omitempty"`
+}
+
+// inUTC is a copy with its times in UTC, as the API takes them.
+func (p MessageSendParams) inUTC() MessageSendParams {
+	p.ScheduledAt = utc(p.ScheduledAt)
+	if p.Consent != nil {
+		p.Consent = &MarketingConsent{Note: p.Consent.Note, At: utc(p.Consent.At)}
+	}
+	return p
 }
 
 // MessageSendBatchParams is up to the account's batch limit of messages.
@@ -110,8 +126,7 @@ type MessagesService struct{ c *Client }
 // (WithIdempotencyKey or params.IdempotencyKey) or a new one — so a retry never sends twice.
 func (s *MessagesService) Send(ctx context.Context, params *MessageSendParams, opts ...RequestOption) (*Message, error) {
 	rc := applyOptions(opts)
-	body := *params
-	body.ScheduledAt = utc(body.ScheduledAt)
+	body := params.inUTC()
 	key := rc.idempotencyKey
 	if key == "" && body.IdempotencyKey != nil {
 		key = *body.IdempotencyKey
@@ -119,21 +134,21 @@ func (s *MessagesService) Send(ctx context.Context, params *MessageSendParams, o
 	if key == "" {
 		key = newUUID()
 	}
+	if body.IdempotencyKey != nil {
+		body.IdempotencyKey = &key // the API reads the body's key first
+	}
 	out := new(Message)
 	return out, s.c.do(ctx, request{method: http.MethodPost, path: "/v1/messages", body: &body, idemKey: key}, out)
 }
 
-// SendBatch sends many messages in one call (messages.sendBatch). Each message without an
-// IdempotencyKey gets a new one, so retrying the batch never sends a message twice.
+// SendBatch sends many messages in one call (messages.sendBatch). The call's Idempotency-Key — yours
+// or a new one — covers each message by its place in the list, so the same list with the same key
+// sends once. A message with its own IdempotencyKey keeps it.
 func (s *MessagesService) SendBatch(ctx context.Context, params *MessageSendBatchParams, opts ...RequestOption) (*BatchAnswer, error) {
 	rc := applyOptions(opts)
 	body := MessageSendBatchParams{Messages: make([]MessageSendParams, len(params.Messages))}
 	for i, m := range params.Messages {
-		m.ScheduledAt = utc(m.ScheduledAt)
-		if m.IdempotencyKey == nil {
-			m.IdempotencyKey = String(newUUID())
-		}
-		body.Messages[i] = m
+		body.Messages[i] = m.inUTC()
 	}
 	key := rc.idempotencyKey
 	if key == "" {
@@ -173,9 +188,8 @@ func (s *MessagesService) Get(ctx context.Context, id string, opts ...RequestOpt
 
 // Cancel cancels a message before it goes to WhatsApp (messages.cancel).
 func (s *MessagesService) Cancel(ctx context.Context, id string, opts ...RequestOption) (*Message, error) {
-	rc := applyOptions(opts)
 	out := new(Message)
-	return out, s.c.do(ctx, request{method: http.MethodPost, path: "/v1/messages/" + pathID(id) + "/cancel", idemKey: rc.idempotencyKey}, out)
+	return out, s.c.do(ctx, request{method: http.MethodPost, path: "/v1/messages/" + pathID(id) + "/cancel"}, out)
 }
 
 // Erase erases a message's content (messages.erase).

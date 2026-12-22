@@ -36,7 +36,7 @@ Every send carries an `Idempotency-Key`: yours, or a new one. A retried send nev
 client.Messages.Send(ctx, params, toutye.WithIdempotencyKey("order-1234-shipped"))
 ```
 
-`SendBatch` sends many messages in one call; each message without an `IdempotencyKey` gets one.
+`SendBatch` sends many messages in one call. The call's key covers each message by its place in the list, so the same list with the same key sends once; a message may also carry its own `IdempotencyKey`.
 
 ## Send a template
 
@@ -67,7 +67,7 @@ for m, err := range client.Messages.ListAutoPaging(ctx, &toutye.MessageListParam
 }
 ```
 
-Auto-paging exists for messages, contacts, conversations and events. Templates, campaigns, numbers and webhook endpoints come in one call.
+Numbers and webhook endpoints are not paged: their `ListAutoPaging` makes one call. A conversation from `Conversations.Get` holds its latest messages; when its `HasMore` is true, ask for the older ones with `Messages.List` and `ConversationID`, `Before` and `BeforeID`, from the first message you have.
 
 ## Verify a webhook
 
@@ -96,7 +96,7 @@ http.HandleFunc("/toutye/webhook", func(w http.ResponseWriter, r *http.Request) 
 
 When you add the address or press Verify, Toutye posts `endpoint.verification`: answer 200 with its `challenge`, as above, or the address stays unverified and gets no events.
 
-`VerifyWebhook` checks `Toutye-Signature` (HMAC-SHA256 of `<timestamp>.<body>`, one or two `v1=` values while a secret changes) in constant time, and refuses a `Toutye-Timestamp` more than 5 minutes from your clock (`&toutye.VerifyOptions{Tolerance: ...}` changes it). A failure is a `*toutye.SignatureError`. Event types this version does not know come back as `*toutye.UnknownEvent`. The same event keeps its `EventID()` when retried: skip ids you have seen.
+`VerifyWebhook` checks `Toutye-Signature` (HMAC-SHA256 of `<timestamp>.<body>`, one or two `v1=` values while a secret changes) in constant time, and refuses a `Toutye-Timestamp` more than 5 minutes from your clock (`&toutye.VerifyOptions{Tolerance: ...}` changes it). A failure is a `*toutye.SignatureError`. Event types this version does not know come back as `*toutye.UnknownEvent`. The same event keeps its `EventID()` when retried: skip ids you have seen. On `*toutye.ContactErasedEvent`, erase your own copy of that person too.
 
 ## Errors
 
@@ -135,7 +135,7 @@ client, err := toutye.NewClient("tt_test_...",
 )
 ```
 
-Retries: 429 (after its `Retry-After`), 5xx and connection errors are tried again with growing waits, for GET and DELETE and for POSTs that carry an `Idempotency-Key` (every send does). Other POSTs and PATCH are never retried.
+Retries: 429 (after its `Retry-After`), 5xx and connection errors are tried again with growing waits, for GET, DELETE, `Messages.Send` and `Messages.SendBatch`. Other POSTs and PATCH are never retried.
 
 Money is in micros (`int64`): 1,000,000 micros = 1 unit of your wallet currency.
 

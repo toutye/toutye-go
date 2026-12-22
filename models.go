@@ -66,7 +66,8 @@ type BatchAnswer struct {
 // Contact is a person you message.
 type Contact struct {
 	ID         string            `json:"id"`
-	Phone      string            `json:"phone"`
+	Phone      string            `json:"phone"`    // empty when they share no phone, or were erased
+	Username   *string           `json:"username"` // their WhatsApp username, without @
 	Name       *string           `json:"name"`
 	Email      *string           `json:"email"`
 	Language   *string           `json:"language"`
@@ -77,6 +78,7 @@ type Contact struct {
 	OptedOut   bool              `json:"optedOut"`
 	Restricted bool              `json:"restricted"`
 	LastSeenAt *time.Time        `json:"lastSeenAt"`
+	ErasedAt   *time.Time        `json:"erasedAt"` // when their data was erased, on their request
 	CreatedAt  time.Time         `json:"createdAt"`
 	UpdatedAt  time.Time         `json:"updatedAt"`
 }
@@ -96,8 +98,9 @@ type ContactErase struct {
 
 // ConversationContact is the person in a conversation.
 type ConversationContact struct {
-	Phone string  `json:"phone"`
-	Name  *string `json:"name"`
+	Phone    string  `json:"phone"`    // empty when they share no phone, or were erased
+	Username *string `json:"username"` // their WhatsApp username, without @
+	Name     *string `json:"name"`
 }
 
 // Conversation is a thread between one of your numbers and a contact.
@@ -128,6 +131,7 @@ type ConversationList struct {
 type ConversationWithMessages struct {
 	Conversation
 	Messages []Message `json:"messages"`
+	HasMore  bool      `json:"hasMore"` // true when there are older ones: read them with Messages.List
 }
 
 // Template is a WhatsApp message template.
@@ -144,15 +148,17 @@ type Template struct {
 	UpdatedAt      time.Time        `json:"updatedAt"`
 }
 
-// TemplateList is the account's templates.
+// TemplateList is one page of templates, newest first.
 type TemplateList struct {
-	Data []Template `json:"data"`
+	Data    []Template `json:"data"`
+	HasMore bool       `json:"hasMore"` // true when an older page follows
 }
 
 // Deleted is the answer to a delete.
 type Deleted struct {
-	ID      string `json:"id"`
-	Deleted bool   `json:"deleted"`
+	ID            string `json:"id"`
+	Deleted       bool   `json:"deleted"`
+	EventsNotSent int    `json:"eventsNotSent,omitempty"` // webhook endpoints only: waiting events it will not get
 }
 
 // CampaignVersion is one version of a campaign's message.
@@ -178,6 +184,7 @@ type Campaign struct {
 	Versions      []CampaignVersion  `json:"versions"`
 	Audience      CampaignAudience   `json:"audience"`
 	Status        string             `json:"status"`
+	StopReason    *string            `json:"stopReason"` // why it paused by itself, like wallet_empty
 	ScheduledAt   *time.Time         `json:"scheduledAt"`
 	RatePerMinute *int               `json:"ratePerMinute"`
 	Totals        map[string]float64 `json:"totals"`
@@ -187,9 +194,10 @@ type Campaign struct {
 	CreatedAt     time.Time          `json:"createdAt"`
 }
 
-// CampaignList is the account's campaigns.
+// CampaignList is one page of campaigns, newest first.
 type CampaignList struct {
-	Data []Campaign `json:"data"`
+	Data    []Campaign `json:"data"`
+	HasMore bool       `json:"hasMore"` // true when an older page follows
 }
 
 // File is an uploaded file.
@@ -225,14 +233,17 @@ type Balance struct {
 
 // Number is one of your WhatsApp numbers.
 type Number struct {
-	ID             string  `json:"id"`
-	Phone          string  `json:"phone"`
-	DisplayName    *string `json:"displayName"`
-	Kind           string  `json:"kind"`
-	Status         string  `json:"status"`
-	QualityRating  *string `json:"qualityRating"`
-	MessagingLimit *string `json:"messagingLimit"`
-	Paused         bool    `json:"paused"`
+	ID              string  `json:"id"`
+	Phone           string  `json:"phone"`
+	DisplayName     *string `json:"displayName"`
+	Kind            string  `json:"kind"`
+	Status          string  `json:"status"`
+	QualityRating   *string `json:"qualityRating"`
+	MessagingLimit  *string `json:"messagingLimit"`
+	NewPeoplePerDay *int    `json:"newPeoplePerDay"` // people you may write to first in 24 hours; nil without a limit
+	NewPeopleLeft   *int    `json:"newPeopleLeft"`   // how many of them are left now; nil without a limit
+	LimitKnown      bool    `json:"limitKnown"`      // false while Meta has not said the limit
+	Paused          bool    `json:"paused"`
 }
 
 // NumberList is the account's numbers.
@@ -262,6 +273,7 @@ type WebhookEndpoint struct {
 	ID                 string     `json:"id"`
 	AccountID          string     `json:"accountId"`
 	URL                string     `json:"url"`
+	Mode               string     `json:"mode"` // live: events of your real numbers; test: those of the free trial
 	Events             []string   `json:"events"`
 	Status             string     `json:"status"`
 	PreviousValidUntil *time.Time `json:"previousValidUntil"`
@@ -284,10 +296,11 @@ type WebhookEndpointList struct {
 
 // Event is one event as listed by events.list.
 type Event struct {
-	ID      string         `json:"id"`
-	Type    string         `json:"type"`
-	Created time.Time      `json:"created"`
-	Data    map[string]any `json:"data"`
+	ID       string         `json:"id"`
+	Type     string         `json:"type"`
+	Created  time.Time      `json:"created"`
+	Livemode bool           `json:"livemode"` // false for the free trial or a test
+	Data     map[string]any `json:"data"`
 }
 
 // EventList is one page of events, newest first.

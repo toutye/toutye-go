@@ -6,7 +6,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -98,7 +97,7 @@ func TestSendBuildsRequest(t *testing.T) {
 	if r.Method != "POST" || r.URL.String() != "https://api.example.test/v1/messages" {
 		t.Fatalf("url %s %s", r.Method, r.URL)
 	}
-	for k, v := range map[string]string{"Authorization": "Bearer tt_test_abc", "User-Agent": "toutye-go/1.0.0", "Content-Type": "application/json", "Accept": "application/json"} {
+	for k, v := range map[string]string{"Authorization": "Bearer tt_test_abc", "User-Agent": "toutye-go/" + Version, "Content-Type": "application/json", "Accept": "application/json"} {
 		if r.Header.Get(k) != v {
 			t.Errorf("%s = %q", k, r.Header.Get(k))
 		}
@@ -144,7 +143,7 @@ func TestSendRetriesWithSameKey(t *testing.T) {
 	}
 }
 
-func TestBatchFillsKeys(t *testing.T) {
+func TestOneKeyCoversABatch(t *testing.T) {
 	answer := `{"accepted":1,"refused":1,"results":[{"index":0,"ok":true,"message":` + messageJSON + `},{"index":1,"ok":false,"error":{"code":"to_missing","message":"Give to.","field":"to"}}]}`
 	c, f, _ := newTest(t, reply(500, `{}`), reply(200, answer))
 	in := &MessageSendBatchParams{Messages: []MessageSendParams{{Type: "text", Text: &TextContent{Body: "a"}}, {Type: "text", IdempotencyKey: String("k2")}}}
@@ -155,16 +154,19 @@ func TestBatchFillsKeys(t *testing.T) {
 	if a.Accepted != 1 || a.Results[0].Message.ID != "msg_1" || a.Results[1].Error.Field != "to" || a.Results[1].OK {
 		t.Fatalf("answer %+v", a)
 	}
-	if in.Messages[0].IdempotencyKey != nil {
-		t.Fatal("caller's params were changed")
+	key := f.reqs[0].Header.Get("Idempotency-Key")
+	if len(f.reqs) != 2 || len(key) != 36 || f.reqs[1].Header.Get("Idempotency-Key") != key || !bytes.Equal(f.bodies[0], f.bodies[1]) {
+		t.Fatal("batch not retried with the same body and header key")
 	}
-	if len(f.reqs) != 2 || f.reqs[0].Header.Get("Idempotency-Key") == "" || !bytes.Equal(f.bodies[0], f.bodies[1]) {
-		t.Fatal("batch not retried with the same body and a header key")
+	if want := `{"messages":[{"type":"text","text":{"body":"a"}},{"type":"text","idempotencyKey":"k2"}]}`; string(f.bodies[0]) != want {
+		t.Fatalf("body %s", f.bodies[0])
 	}
-	var sent MessageSendBatchParams
-	_ = json.Unmarshal(f.bodies[0], &sent)
-	if sent.Messages[0].IdempotencyKey == nil || len(*sent.Messages[0].IdempotencyKey) != 36 || *sent.Messages[1].IdempotencyKey != "k2" {
-		t.Fatalf("keys in body: %s", f.bodies[0])
+	// The same batch with the caller's key is the same request, so the API sends it once.
+	for range 2 {
+		_, _ = c.Messages.SendBatch(context.Background(), in, WithIdempotencyKey("monday"))
+	}
+	if f.reqs[2].Header.Get("Idempotency-Key") != "monday" || f.reqs[3].Header.Get("Idempotency-Key") != "monday" || !bytes.Equal(f.bodies[2], f.bodies[3]) {
+		t.Fatal("the caller's key does not cover the batch")
 	}
 }
 
@@ -179,8 +181,8 @@ func TestNoRetryForPlainPostAndPatch(t *testing.T) {
 		t.Fatalf("PATCH retried: %d", len(f.reqs))
 	}
 	_, err = c.Contacts.Create(context.Background(), &ContactCreateParams{Phone: "+1"}, WithIdempotencyKey("k"))
-	if len(f.reqs) != 5 || !IsServer(err) {
-		t.Fatalf("POST with key: %d attempts", len(f.reqs)-2)
+	if len(f.reqs) != 3 || !IsServer(err) {
+		t.Fatalf("the API reads no key here, yet the POST was retried: %d attempts", len(f.reqs)-2)
 	}
 }
 
@@ -287,6 +289,44 @@ func TestFilesUploadRawBytes(t *testing.T) {
 	}
 }
 
+func TestFileTypeFromName(t *testing.T) {
+	c, f, _ := newTest(t, reply(201, `{}`))
+	for name, want := range map[string]string{"photo.JPG": "image/jpeg", "voice.ogg": "audio/ogg", "note": "application/octet-stream"} {
+		_, _ = c.Files.Upload(context.Background(), &FileUploadParams{Name: name})
+		if got := f.reqs[len(f.reqs)-1].Header.Get("Content-Type"); got != want {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+}
+
+func TestNewCalls(t *testing.T) {
+	c, f, _ := newTest(t, reply(200, `{"id":"x","deleted":true,"eventsNotSent":3,"erasedAt":"2026-12-09T10:00:00.000Z","phone":null}`))
+	ctx := context.Background()
+	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.FixedZone("x", 3600))
+	_, _ = c.Campaigns.Cancel(ctx, "k")
+	_, _ = c.Contacts.List(ctx, &ContactListParams{Erased: Bool(true)})
+	_, _ = c.Contacts.Update(ctx, "c", &ContactUpdateParams{Name: String("Awa"), Fields: map[string]string{"city": "Man"}, RemoveFields: []string{"shoe"}})
+	_, _ = c.Messages.Send(ctx, &MessageSendParams{Type: "text", Consent: &MarketingConsent{Note: "at the counter", At: &at}})
+	d, _ := c.WebhookEndpoints.Delete(ctx, "w")
+	p, _ := c.Contacts.Get(ctx, "c")
+	got := []string{}
+	for i, r := range f.reqs[:4] {
+		got = append(got, r.Method+" "+r.URL.RequestURI()+" "+string(f.bodies[i]))
+	}
+	want := []string{
+		"POST /v1/campaigns/k/cancel ",
+		"GET /v1/contacts?erased=true ",
+		`PATCH /v1/contacts/c {"name":"Awa","fields":{"city":"Man","shoe":null}}`,
+		`POST /v1/messages {"type":"text","consent":{"note":"at the counter","at":"2026-12-01T08:00:00Z"}}`,
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("got\n%s", strings.Join(got, "\n"))
+	}
+	if d.EventsNotSent != 3 || p.ErasedAt == nil || p.Phone != "" {
+		t.Fatalf("%+v %+v", d, p)
+	}
+}
+
 func page(hasMore bool, ids ...string) func(*http.Request) (*http.Response, error) {
 	items := []string{}
 	for i, id := range ids {
@@ -324,6 +364,22 @@ func TestAutoPaging(t *testing.T) {
 	}
 	if n != 4 || len(f.reqs) != 3 || f.reqs[2].URL.Query().Get("beforeId") != "c" || f.reqs[2].URL.Query().Get("tag") != "vip" {
 		t.Fatalf("walk past the server's most: %d items %d requests", n, len(f.reqs))
+	}
+
+	// Templates and campaigns are paged too; numbers and webhook endpoints are one call.
+	c, f, _ = newTest(t, page(true, "a"), page(false, "b"), page(true, "a"), page(false, "b"), page(false, "n"))
+	n = 0
+	for range c.Templates.ListAutoPaging(context.Background(), &TemplateListParams{Status: String("approved")}) {
+		n++
+	}
+	for range c.Campaigns.ListAutoPaging(context.Background(), nil) {
+		n++
+	}
+	for range c.Numbers.ListAutoPaging(context.Background()) {
+		n++
+	}
+	if n != 5 || len(f.reqs) != 5 || f.reqs[1].URL.Query().Get("beforeId") != "a" || f.reqs[1].URL.Query().Get("status") != "approved" || f.reqs[3].URL.Query().Get("beforeId") != "a" {
+		t.Fatalf("templates, campaigns, numbers: %d items %d requests", n, len(f.reqs))
 	}
 
 	// Stopping early asks no more pages; an error ends the walk.
@@ -438,6 +494,18 @@ func TestWebhookEventTypes(t *testing.T) {
 	}
 	if e, ok := check(`{"id":"evt_5","type":"something.new","created":"2026-12-09T10:00:00.000Z","data":{"x":1}}`).(*UnknownEvent); !ok || e.Data["x"] != float64(1) || e.EventType() != "something.new" {
 		t.Fatal("unknown type not kept")
+	}
+	for in, want := range map[string]string{`131026`: "131026", `"not_confirmed"`: "not_confirmed"} {
+		e, ok := check(`{"id":"evt_6","type":"message.failed","created":"2026-12-09T10:00:00.000Z","livemode":true,"data":{"messageId":"m","error":{"code":` + in + `,"message":"No."}}}`).(*MessageFailedEvent)
+		if !ok || !e.Livemode || e.Data.Error.Code == nil || *e.Data.Error.Code != want || *e.Data.Error.Message != "No." {
+			t.Fatalf("message.failed with code %s: %+v", in, e)
+		}
+	}
+	if e, ok := check(`{"id":"evt_7","type":"contact.erased","created":"2026-12-09T10:00:00.000Z","livemode":false,"data":{"contactId":"c"}}`).(*ContactErasedEvent); !ok || e.Data.ContactID != "c" {
+		t.Fatal("contact.erased")
+	}
+	if e, ok := check(`{"id":"evt_8","type":"contact.block_lifted","created":"2026-12-09T10:00:00.000Z","livemode":true,"data":{"contactId":"c","phone":null,"source":"console","consent":"unknown"}}`).(*ContactBlockLiftedEvent); !ok || e.Data.Consent != "unknown" {
+		t.Fatal("contact.block_lifted")
 	}
 	if e, ok := check(`{"id":"evt_3","type":"endpoint.verification","created":"2026-12-09T10:00:00.000Z","data":{"challenge":"abc"}}`).(*EndpointVerificationEvent); !ok || e.Data.Challenge != "abc" {
 		t.Fatal("verification")

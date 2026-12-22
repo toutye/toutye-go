@@ -28,7 +28,7 @@ import (
 )
 
 // Version is the version of this library.
-const Version = "1.0.0"
+const Version = "1.1.0"
 
 const (
 	// DefaultBaseURL is the API address.
@@ -125,8 +125,8 @@ type RequestOption func(*requestConfig)
 
 type requestConfig struct{ idempotencyKey string }
 
-// WithIdempotencyKey sends an Idempotency-Key header: the same key acts once, and
-// the request may be retried safely.
+// WithIdempotencyKey gives Messages.Send or Messages.SendBatch your own Idempotency-Key: the same
+// key sends once. The API reads it on no other call.
 func WithIdempotencyKey(key string) RequestOption {
 	return func(r *requestConfig) { r.idempotencyKey = key }
 }
@@ -154,9 +154,6 @@ func (c *Client) do(ctx context.Context, r request, out any) error {
 	contentType := ""
 	if r.raw != nil {
 		payload, contentType = r.raw, r.contentType
-		if contentType == "" {
-			contentType = "application/octet-stream"
-		}
 	} else if r.body != nil {
 		b, err := json.Marshal(r.body)
 		if err != nil {

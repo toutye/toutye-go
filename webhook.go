@@ -102,6 +102,10 @@ func ParseWebhookEvent(payload []byte) (WebhookEvent, error) {
 		ev = new(ContactOptedOutEvent)
 	case "contact.opted_in":
 		ev = new(ContactOptedInEvent)
+	case "contact.erased":
+		ev = new(ContactErasedEvent)
+	case "contact.block_lifted":
+		ev = new(ContactBlockLiftedEvent)
 	case "template.status_changed":
 		ev = new(TemplateStatusChangedEvent)
 	case "campaign.finished":
@@ -140,9 +144,10 @@ type WebhookEvent interface {
 
 // EventHeader is what every event carries. The same event keeps its ID across retries.
 type EventHeader struct {
-	ID      string    `json:"id"`
-	Type    string    `json:"type"`
-	Created time.Time `json:"created"`
+	ID       string    `json:"id"`
+	Type     string    `json:"type"`
+	Created  time.Time `json:"created"`
+	Livemode bool      `json:"livemode"` // false for the free trial or a test
 }
 
 func (h EventHeader) EventID() string         { return h.ID }
@@ -159,7 +164,11 @@ type UnknownEvent struct {
 type MessageReceivedData struct {
 	MessageID      string         `json:"messageId"`
 	ConversationID string         `json:"conversationId"`
-	From           string         `json:"from"`
+	NumberID       string         `json:"numberId"` // your number that got it
+	From           string         `json:"from"`     // empty when the person shares no phone
+	Name           *string        `json:"name"`
+	UserID         *string        `json:"userId"`
+	Username       *string        `json:"username"`
 	Type           string         `json:"type"`
 	Content        map[string]any `json:"content"`
 	At             time.Time      `json:"at"`
@@ -171,6 +180,8 @@ type MessageSentData struct {
 	ConversationID *string   `json:"conversationId"`
 	To             *string   `json:"to"`
 	CampaignID     *string   `json:"campaignId"`
+	NumberID       string    `json:"numberId"`
+	ClientRef      *string   `json:"clientRef"`
 	At             time.Time `json:"at"`
 }
 
@@ -186,12 +197,37 @@ type MessageFailedError struct {
 	Message *string `json:"message"`
 }
 
+// UnmarshalJSON reads a code sent as text or as a number.
+func (e *MessageFailedError) UnmarshalJSON(b []byte) error {
+	var raw struct {
+		Code    json.RawMessage `json:"code"`
+		Message *string         `json:"message"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	*e = MessageFailedError{Message: raw.Message}
+	if len(raw.Code) == 0 || string(raw.Code) == "null" {
+		return nil
+	}
+	code := string(raw.Code)
+	if raw.Code[0] == '"' {
+		if err := json.Unmarshal(raw.Code, &code); err != nil {
+			return err
+		}
+	}
+	e.Code = &code
+	return nil
+}
+
 // MessageFailedData is a message that failed.
 type MessageFailedData struct {
 	MessageID      string             `json:"messageId"`
 	ConversationID *string            `json:"conversationId"`
 	To             *string            `json:"to"`
 	CampaignID     *string            `json:"campaignId"`
+	NumberID       string             `json:"numberId"`
+	ClientRef      *string            `json:"clientRef"`
 	At             time.Time          `json:"at"`
 	Error          MessageFailedError `json:"error"`
 }
@@ -200,6 +236,7 @@ type MessageFailedData struct {
 type ConversationOpenedData struct {
 	ConversationID string  `json:"conversationId"`
 	ContactID      string  `json:"contactId"`
+	NumberID       string  `json:"numberId"`
 	By             *string `json:"by"`
 }
 
@@ -207,13 +244,14 @@ type ConversationOpenedData struct {
 type ConversationClosedData struct {
 	ConversationID string  `json:"conversationId"`
 	ContactID      string  `json:"contactId"`
+	NumberID       string  `json:"numberId"`
 	By             *string `json:"by"`
 }
 
 // ContactOptedOutData is a contact who stopped marketing.
 type ContactOptedOutData struct {
 	ContactID           string   `json:"contactId"`
-	Phone               string   `json:"phone"`
+	Phone               string   `json:"phone"` // empty when the person shares no phone
 	Source              string   `json:"source"`
 	CancelledMessageIDs []string `json:"cancelledMessageIds,omitempty"`
 	LinkID              *string  `json:"linkId,omitempty"`
@@ -221,6 +259,19 @@ type ContactOptedOutData struct {
 
 // ContactOptedInData is a contact who accepted marketing.
 type ContactOptedInData ContactOptedOutData
+
+// ContactErasedData is a person whose data was erased. Erase your own copy too.
+type ContactErasedData struct {
+	ContactID string `json:"contactId"`
+}
+
+// ContactBlockLiftedData is a contact whose "Do not message" your team lifted.
+type ContactBlockLiftedData struct {
+	ContactID string `json:"contactId"`
+	Phone     string `json:"phone"` // empty when the person shares no phone
+	Source    string `json:"source"`
+	Consent   string `json:"consent"` // granted, or unknown: they must agree again before marketing
+}
 
 // TemplateStatusChangedData is a template Meta reviewed or changed.
 type TemplateStatusChangedData struct {
@@ -333,6 +384,18 @@ type ContactOptedOutEvent struct {
 type ContactOptedInEvent struct {
 	EventHeader
 	Data ContactOptedInData `json:"data"`
+}
+
+// ContactErasedEvent is "contact.erased".
+type ContactErasedEvent struct {
+	EventHeader
+	Data ContactErasedData `json:"data"`
+}
+
+// ContactBlockLiftedEvent is "contact.block_lifted".
+type ContactBlockLiftedEvent struct {
+	EventHeader
+	Data ContactBlockLiftedData `json:"data"`
 }
 
 // TemplateStatusChangedEvent is "template.status_changed".
